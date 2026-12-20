@@ -40,7 +40,8 @@ class MarketChartView(context: Context) : View(context) {
     private val toolPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(183, 149, 255); strokeWidth = dp(1.7f); style = Paint.Style.STROKE }
     private var bars: List<CandleBar> = emptyList()
     private var visibleCount = 70
-    private var scrollOffset = 0
+    private var scrollOffset = -15
+    private val rightGapBars = 15
     private var lastDataSize = 0
     private var emaDotted = true
     private var lastTouchX = 0f
@@ -48,7 +49,7 @@ class MarketChartView(context: Context) : View(context) {
     private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(detector: ScaleGestureDetector): Boolean {
             visibleCount = (visibleCount / detector.scaleFactor).roundToInt().coerceIn(20, bars.size.coerceAtLeast(20))
-            scrollOffset = scrollOffset.coerceIn(0, (bars.size - visibleCount).coerceAtLeast(0))
+            scrollOffset = scrollOffset.coerceIn(-rightGapBars, (bars.size - visibleCount).coerceAtLeast(-rightGapBars))
             invalidate(); return true
         }
         override fun onScaleBegin(detector: ScaleGestureDetector): Boolean { scaleGestureActive = true; return true }
@@ -78,11 +79,14 @@ class MarketChartView(context: Context) : View(context) {
         val added = (next.size - lastDataSize).coerceAtLeast(0)
         // Keep the live edge pinned only while the user is following the latest candle.
         // When the user has panned into history, preserve that historical viewport.
-        if (scrollOffset > 0 && added > 0) scrollOffset += added
+        if (added > 0) {
+            if (scrollOffset <= 0) scrollOffset -= added // keep the live candle at a stable right-side offset
+            else scrollOffset += added // preserve the historical viewport while browsing
+        }
         bars = next
         lastDataSize = next.size
         visibleCount = visibleCount.coerceAtMost(bars.size).coerceAtLeast(20)
-        scrollOffset = scrollOffset.coerceIn(0, (bars.size - visibleCount).coerceAtLeast(0))
+        scrollOffset = scrollOffset.coerceIn(-rightGapBars, (bars.size - visibleCount).coerceAtLeast(-rightGapBars))
         light = lightMode
         invalidate()
     }
@@ -131,10 +135,11 @@ class MarketChartView(context: Context) : View(context) {
     }
 
     private fun drawCandles(canvas: Canvas, visibleBars: List<CandleBar>) {
-        val step = plot.width() / visibleBars.size.coerceAtLeast(1)
+        val step = plot.width() / visibleCount.coerceAtLeast(1)
+        val firstIndex = (bars.size - scrollOffset - visibleCount).coerceAtLeast(0)
         val bodyWidth = (step * 0.62f).coerceIn(dp(2f), dp(12f))
         visibleBars.forEachIndexed { index, candle ->
-            val x = plot.left + step * (index + 0.5f)
+            val x = plot.left + step * (firstIndex + index - firstIndex + 0.5f) + step * (bars.size - scrollOffset - visibleCount - firstIndex)
             val wick = if (candle.close >= candle.open) up else down
             canvas.drawLine(x, yFor(candle.high), x, yFor(candle.low), wick)
             val top = yFor(max(candle.open, candle.close)); val bottom = yFor(min(candle.open, candle.close))
@@ -145,9 +150,10 @@ class MarketChartView(context: Context) : View(context) {
     }
 
     private fun drawLineChart(canvas: Canvas, visibleBars: List<CandleBar>) {
-        val path = Path(); val step = plot.width() / (visibleBars.size - 1).coerceAtLeast(1)
+        val path = Path(); val step = plot.width() / visibleCount.coerceAtLeast(1)
+        val firstIndex = (bars.size - scrollOffset - visibleCount).coerceAtLeast(0)
         visibleBars.forEachIndexed { index, candle ->
-            val x = plot.left + step * index; val y = yFor(candle.close)
+            val x = plot.left + step * (index + (bars.size - scrollOffset - visibleCount - firstIndex)); val y = yFor(candle.close)
             if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
         canvas.drawPath(path, linePaint)
@@ -161,8 +167,7 @@ class MarketChartView(context: Context) : View(context) {
         bars.forEachIndexed { index, candle -> value = if (index == 0) candle.close else candle.close * alpha + value * (1.0 - alpha); allValues[index] = value }
         val visibleStart = (bars.size - scrollOffset - visibleCount).coerceAtLeast(0)
         val visibleEnd = (bars.size - scrollOffset).coerceAtMost(bars.size)
-        val visibleSize = (visibleEnd - visibleStart).coerceAtLeast(1)
-        val step = plot.width() / visibleSize
+        val step = plot.width() / visibleCount.coerceAtLeast(1)
         val path = Path()
         for (index in visibleStart until visibleEnd) {
             val x = plot.left + step * (index - visibleStart + 0.5f)
@@ -196,9 +201,9 @@ class MarketChartView(context: Context) : View(context) {
 
     private fun visibleBars(): List<CandleBar> {
         if (bars.isEmpty()) return emptyList()
-        val count = visibleCount.coerceIn(1, bars.size)
-        val end = (bars.size - scrollOffset).coerceIn(count, bars.size)
-        return bars.subList(end - count, end)
+        val start = (bars.size - scrollOffset - visibleCount).coerceIn(0, bars.size)
+        val end = (bars.size - scrollOffset).coerceIn(start, bars.size)
+        return if (start < end) bars.subList(start, end) else emptyList()
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -219,7 +224,7 @@ class MarketChartView(context: Context) : View(context) {
                 when {
                     alertPlacementMode -> { previewPrice = valueForY(y); alertPrice = previewPrice }
                     drawingTool != DrawingTool.NONE -> activeMark = activeMark?.copy(x2 = x, y2 = y)
-                    else -> { val step = plot.width() / visibleCount.coerceAtLeast(1); scrollOffset = (scrollOffset + (dx / step).roundToInt()).coerceIn(0, (bars.size - visibleCount).coerceAtLeast(0)) }
+                    else -> { val step = plot.width() / visibleCount.coerceAtLeast(1); scrollOffset = (scrollOffset + (dx / step).roundToInt()).coerceIn(-rightGapBars, (bars.size - visibleCount).coerceAtLeast(-rightGapBars)) }
                 }
                 invalidate(); return true
             }
