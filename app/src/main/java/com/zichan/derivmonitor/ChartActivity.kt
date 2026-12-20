@@ -95,6 +95,7 @@ class ChartActivity : AppCompatActivity() {
         chart.emaPeriod = PrefsManager.getEmaPeriod(this)
         chart.emaShift = PrefsManager.getEmaShift(this)
         chart.emaEnabled = PrefsManager.isEmaEnabled(this)
+        chart.setEmaDotted(PrefsManager.isEmaDotted(this))
         root.addView(chart); root.addView(space(12))
         root.addView(section("INDICATOR"))
         val emaRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -114,7 +115,18 @@ class ChartActivity : AppCompatActivity() {
         tools.addView(action("RAY", "#D8C6FF", "#2B2150") { chart.drawingTool = DrawingTool.RAY; toast("Draw a ray on the chart") })
         tools.addView(spaceWidth(6))
         tools.addView(action("RECTANGLE", "#D8C6FF", "#2B2150") { chart.drawingTool = DrawingTool.RECTANGLE; toast("Drag to draw a rectangle") })
-        root.addView(tools); root.addView(space(12))
+        tools.addView(spaceWidth(6))
+        tools.addView(action("H-LINE", "#D8C6FF", "#2B2150") { chart.drawingTool = DrawingTool.HORIZONTAL; toast("Tap or drag to place a horizontal line") })
+        root.addView(tools)
+        val drawingActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        drawingActions.addView(action("UNDO LAST", "#D8C6FF", "#202B42") { chart.undoDrawing() })
+        drawingActions.addView(spaceWidth(8))
+        drawingActions.addView(action("CLEAR ALL", "#FCA5A5", "#402331") {
+            AlertDialog.Builder(this).setTitle("Clear drawings?").setMessage("Remove all drawings from this chart?")
+                .setPositiveButton("CLEAR") { _, _ -> chart.clearDrawings() }
+                .setNegativeButton("CANCEL", null).show()
+        })
+        root.addView(drawingActions); root.addView(space(12))
         root.addView(label("Historical chart data is provided by Deriv. 1W and 1M candles are aggregated from daily candles.", 10f, secondary(), false))
         scroll.addView(root); setContentView(scroll)
         renderTimeframes(); renderChartType()
@@ -152,7 +164,13 @@ class ChartActivity : AppCompatActivity() {
         container.addView(periodInput)
         container.addView(label("Shift", 11f, secondary(), true))
         container.addView(shiftInput)
-        container.addView(label("Source: Close  ·  Type: Exponential  ·  Color: Green  ·  Style: Dotted Line", 10f, secondary(), false))
+        container.addView(label("EMA line style", 11f, secondary(), true))
+        val styleInput = Spinner(this).apply {
+            adapter = ArrayAdapter(this@ChartActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Dotted", "Solid"))
+            setSelection(if (PrefsManager.isEmaDotted(this@ChartActivity)) 0 else 1)
+        }
+        container.addView(styleInput)
+        container.addView(label("Source: Close  ·  Type: Exponential  ·  Color: Green", 10f, secondary(), false))
         AlertDialog.Builder(this)
             .setTitle("EMA Settings")
             .setView(container)
@@ -166,6 +184,9 @@ class ChartActivity : AppCompatActivity() {
                     PrefsManager.setEmaShift(this, shift)
                     chart.emaPeriod = period
                     chart.emaShift = shift
+                    val dotted = styleInput.selectedItemPosition == 0
+                    PrefsManager.setEmaDotted(this, dotted)
+                    chart.setEmaDotted(dotted)
                     toast("EMA settings saved")
                 }
             }
