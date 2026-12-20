@@ -8,7 +8,9 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.DashPathEffect
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
+import kotlin.math.roundToInt
 import kotlin.math.max
 import kotlin.math.min
 
@@ -37,6 +39,19 @@ class MarketChartView(context: Context) : View(context) {
     private val alertPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(245, 177, 65); strokeWidth = dp(1.5f); pathEffect = android.graphics.DashPathEffect(floatArrayOf(dp(6f), dp(4f)), 0f) }
     private val toolPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(183, 149, 255); strokeWidth = dp(1.7f); style = Paint.Style.STROKE }
     private var bars: List<CandleBar> = emptyList()
+    private var visibleCount = 70
+    private var scrollOffset = 0
+    private var lastTouchX = 0f
+    private var scaleGestureActive = false
+    private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScale(detector: ScaleGestureDetector): Boolean {
+            visibleCount = (visibleCount / detector.scaleFactor).roundToInt().coerceIn(20, bars.size.coerceAtLeast(20))
+            scrollOffset = scrollOffset.coerceIn(0, (bars.size - visibleCount).coerceAtLeast(0))
+            invalidate(); return true
+        }
+        override fun onScaleBegin(detector: ScaleGestureDetector): Boolean { scaleGestureActive = true; return true }
+        override fun onScaleEnd(detector: ScaleGestureDetector) { scaleGestureActive = false }
+    })
     private val marks = mutableListOf<ChartMark>()
     var lineMode = false
         set(value) { field = value; invalidate() }
@@ -57,7 +72,7 @@ class MarketChartView(context: Context) : View(context) {
     init { setLayerType(View.LAYER_TYPE_SOFTWARE, null) }
 
     fun setData(data: List<CandleBar>, lightMode: Boolean = false) {
-        bars = data.takeLast(140); light = lightMode; invalidate()
+        bars = data.takeLast(500); visibleCount = visibleCount.coerceAtMost(bars.size).coerceAtLeast(20); scrollOffset = 0; light = lightMode; invalidate()
     }
     fun clearDrawings() { marks.clear(); invalidate() }
 
@@ -69,7 +84,8 @@ class MarketChartView(context: Context) : View(context) {
         if (bars.isEmpty()) {
             axis.textSize = dp(13f); canvas.drawText("Loading historical candles…", plot.left + dp(10f), height / 2f, axis); return
         }
-        minPrice = bars.minOf { it.low }; maxPrice = bars.maxOf { it.high }
+        val visibleBars = visibleBars()
+        minPrice = visibleBars.minOf { it.low }; maxPrice = visibleBars.maxOf { it.high }
         val padding = (maxPrice - minPrice) * 0.08
         if (padding <= 0.0) { minPrice -= 1.0; maxPrice += 1.0 } else { minPrice -= padding; maxPrice += padding }
         if (maxPrice <= minPrice) maxPrice = minPrice + 1.0
@@ -83,7 +99,7 @@ class MarketChartView(context: Context) : View(context) {
             val x = plot.left + plot.width() * i / 5f
             canvas.drawLine(x, plot.top, x, plot.bottom, grid)
         }
-        if (lineMode) drawLineChart(canvas) else drawCandles(canvas)
+        if (lineMode) drawLineChart(canvas, visibleBars) else drawCandles(canvas, visibleBars)
         if (emaEnabled) drawEma(canvas)
         drawMarks(canvas)
         alertPrice?.let { price ->
@@ -96,10 +112,10 @@ class MarketChartView(context: Context) : View(context) {
         }
     }
 
-    private fun drawCandles(canvas: Canvas) {
-        val step = plot.width() / bars.size.coerceAtLeast(1)
+    private fun drawCandles(canvas: Canvas, visibleBars: List<CandleBar>) {
+        val step = plot.width() / visibleBars.size.coerceAtLeast(1)
         val bodyWidth = (step * 0.62f).coerceIn(dp(2f), dp(12f))
-        bars.forEachIndexed { index, candle ->
+        visibleBars.forEachIndexed { index, candle ->
             val x = plot.left + step * (index + 0.5f)
             val wick = if (candle.close >= candle.open) up else down
             canvas.drawLine(x, yFor(candle.high), x, yFor(candle.low), wick)
@@ -110,9 +126,9 @@ class MarketChartView(context: Context) : View(context) {
         }
     }
 
-    private fun drawLineChart(canvas: Canvas) {
-        val path = Path(); val step = plot.width() / (bars.size - 1).coerceAtLeast(1)
-        bars.forEachIndexed { index, candle ->
+    private fun drawLineChart(canvas: Canvas, visibleBars: List<CandleBar>) {
+        val path = Path(); val step = plot.width() / (visibleBars.size - 1).coerceAtLeast(1)
+        visibleBars.forEachIndexed { index, candle ->
             val x = plot.left + step * index; val y = yFor(candle.close)
             if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
@@ -165,32 +181,45 @@ class MarketChartView(context: Context) : View(context) {
         canvas.restore()
     }
 
+    private fun visibleBars(): List<CandleBar> {
+        if (bars.isEmpty()) return emptyList()
+        val count = visibleCount.coerceIn(1, bars.size)
+        val end = (bars.size - scrollOffset).coerceIn(count, bars.size)
+        return bars.subList(end - count, end)
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (bars.isEmpty()) return false
-        when (event.action) {
+        scaleDetector.onTouchEvent(event)
+        if (scaleGestureActive || event.pointerCount > 1) { parent?.requestDisallowInterceptTouchEvent(true); return true }
+        when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true); lastTouchX = event.x
                 val x = event.x.coerceIn(plot.left, plot.right); val y = event.y.coerceIn(plot.top, plot.bottom)
                 if (alertPlacementMode) { previewPrice = valueForY(y); alertPrice = previewPrice }
                 else if (drawingTool != DrawingTool.NONE) activeMark = ChartMark(drawingTool, x, y, x, y)
-                else return false
                 invalidate(); return true
             }
             MotionEvent.ACTION_MOVE -> {
+                val dx = event.x - lastTouchX; lastTouchX = event.x
                 val x = event.x.coerceIn(plot.left, plot.right); val y = event.y.coerceIn(plot.top, plot.bottom)
-                if (alertPlacementMode) { previewPrice = valueForY(y); alertPrice = previewPrice }
-                else activeMark = activeMark?.copy(x2 = x, y2 = y)
+                when {
+                    alertPlacementMode -> { previewPrice = valueForY(y); alertPrice = previewPrice }
+                    drawingTool != DrawingTool.NONE -> activeMark = activeMark?.copy(x2 = x, y2 = y)
+                    else -> { val step = plot.width() / visibleCount.coerceAtLeast(1); scrollOffset = (scrollOffset + (dx / step).roundToInt()).coerceIn(0, (bars.size - visibleCount).coerceAtLeast(0)) }
+                }
                 invalidate(); return true
             }
-            MotionEvent.ACTION_UP -> {
-                if (alertPlacementMode) {
-                    val value = previewPrice ?: valueForY(event.y.coerceIn(plot.top, plot.bottom))
-                    alertPlacementMode = false; previewPrice = null; alertPrice = value; onAlertPlaced?.invoke(value)
-                } else { activeMark?.let { marks.add(it) }; activeMark = null; drawingTool = DrawingTool.NONE }
-                invalidate(); return true
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (alertPlacementMode) { val value = previewPrice ?: valueForY(event.y.coerceIn(plot.top, plot.bottom)); alertPlacementMode = false; previewPrice = null; alertPrice = value; onAlertPlaced?.invoke(value) }
+                else if (drawingTool != DrawingTool.NONE) { activeMark?.let { marks.add(it) }; activeMark = null; drawingTool = DrawingTool.NONE }
+                parent?.requestDisallowInterceptTouchEvent(false); invalidate(); performClick(); return true
             }
         }
         return true
     }
+
+    override fun performClick(): Boolean { super.performClick(); return true }
 
     private fun yFor(price: Double): Float = plot.top + ((maxPrice - price) / (maxPrice - minPrice)).toFloat() * plot.height()
     private fun valueForY(y: Float): Double {
