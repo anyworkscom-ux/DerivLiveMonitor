@@ -41,6 +41,8 @@ class MarketChartView(context: Context) : View(context) {
     private var bars: List<CandleBar> = emptyList()
     private var visibleCount = 70
     private var scrollOffset = 0
+    private var lastDataSize = 0
+    private var emaDotted = true
     private var lastTouchX = 0f
     private var scaleGestureActive = false
     private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -72,9 +74,25 @@ class MarketChartView(context: Context) : View(context) {
     init { setLayerType(View.LAYER_TYPE_SOFTWARE, null) }
 
     fun setData(data: List<CandleBar>, lightMode: Boolean = false) {
-        bars = data.takeLast(500); visibleCount = visibleCount.coerceAtMost(bars.size).coerceAtLeast(20); scrollOffset = 0; light = lightMode; invalidate()
+        val next = data.takeLast(500)
+        val added = (next.size - lastDataSize).coerceAtLeast(0)
+        // Keep the live edge pinned only while the user is following the latest candle.
+        // When the user has panned into history, preserve that historical viewport.
+        if (scrollOffset > 0 && added > 0) scrollOffset += added
+        bars = next
+        lastDataSize = next.size
+        visibleCount = visibleCount.coerceAtMost(bars.size).coerceAtLeast(20)
+        scrollOffset = scrollOffset.coerceIn(0, (bars.size - visibleCount).coerceAtLeast(0))
+        light = lightMode
+        invalidate()
     }
-    fun clearDrawings() { marks.clear(); invalidate() }
+    fun setEmaDotted(dotted: Boolean) {
+        emaDotted = dotted
+        emaPaint.pathEffect = if (dotted) DashPathEffect(floatArrayOf(dp(2.5f), dp(3.5f)), 0f) else null
+        invalidate()
+    }
+    fun clearDrawings() { marks.clear(); activeMark = null; invalidate() }
+    fun undoDrawing() { if (marks.isNotEmpty()) marks.removeAt(marks.lastIndex); invalidate() }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
