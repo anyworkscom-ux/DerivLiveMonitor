@@ -43,7 +43,6 @@ class ChartActivity : AppCompatActivity() {
     private lateinit var timeframeRow: LinearLayout
     private lateinit var chartTypeRow: LinearLayout
     private var isLight = false
-    private var strategyMonitor: StrategyMonitor? = null
     private val frames = listOf("1m", "2m", "3m", "5m", "10m", "15m", "30m", "1h", "2h", "4h", "8h", "1D", "1W", "1M")
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -54,7 +53,6 @@ class ChartActivity : AppCompatActivity() {
         isLight = PrefsManager.getTheme(this) == "light"
         if (symbol.isBlank()) { finish(); return }
         buildScreen(); connect()
-        strategyMonitor = StrategyMonitor(this, symbol, displayName).also { it.start() }
     }
 
     private fun buildScreen() {
@@ -357,5 +355,5 @@ class ChartActivity : AppCompatActivity() {
     private fun secondary()=if(isLight)"#65748B" else "#91A0B6"
     private fun accent()=if(isLight)"#087BB8" else "#67D5FF"
     private fun border()=if(isLight)"#D9E2EE" else "#27364C"
-    override fun onDestroy() { strategyMonitor?.stop(); strategyMonitor = null; socket?.cancel(); client.dispatcher.executorService.shutdown(); super.onDestroy() }
+    override fun onDestroy() { socket?.cancel(); client.dispatcher.executorService.shutdown(); super.onDestroy() }
 }
