@@ -1,24 +1,19 @@
 package com.zichan.derivmonitor
 
-import kotlin.math.abs
-
 /**
- * Closed-candle 5 EMA strategy.
+ * Strict EMA-5 candle-break strategy.
  *
- * SELL M5: find the most recent candle wholly above EMA (its low is above EMA).
- * The later trigger candle must touch EMA and break the signal candle low.
- * Confirmation is a close below the signal low, bearish body engulfing the
- * signal body, or a bearish dominance candle (body >= 70% of its range).
+ * SELL: M5 only. The immediately preceding CLOSED reference candle must CLOSE
+ * above EMA5. The next CLOSED candle must break its LOW and CLOSE below that
+ * LOW. Only then return SELL.
  *
- * BUY M15 is the exact inverse.
+ * BUY: M15 only. Exact inverse: reference candle CLOSES below EMA5, and the
+ * next CLOSED candle breaks its HIGH and CLOSES above that HIGH.
  *
- * The caller must pass candles in chronological order and must only evaluate
- * after a new candle opens, so the final candle in the list is fully closed.
+ * Input candles must be chronological and the final item must be closed.
  */
 class StrategySignalEngine(
-    private val emaPeriod: Int = 5,
-    private val maxSignalLookback: Int = 30,
-    private val dominanceBodyRatio: Double = 0.70
+    private val emaPeriod: Int = 5
 ) {
     enum class Side { BUY, SELL }
 
@@ -41,77 +36,46 @@ class StrategySignalEngine(
         if (emaPeriod < 1 || candles.size < emaPeriod + 2) return null
         if (timeframeSeconds != 300 && timeframeSeconds != 900) return null
 
-        val ordered = candles
-        val triggerIndex = ordered.lastIndex
-        val trigger = ordered[triggerIndex]
+        val triggerIndex = candles.lastIndex
+        val referenceIndex = triggerIndex - 1
+        if (referenceIndex < emaPeriod) return null
+
+        val trigger = candles[triggerIndex]
+        val reference = candles[referenceIndex]
+        if (trigger.epoch <= reference.epoch) return null
+
+        // Calculate EMA5 chronologically through the reference candle.
         val alpha = 2.0 / (emaPeriod + 1.0)
-        val emaValues = DoubleArray(ordered.size)
-        var ema = ordered.first().close
-        emaValues[0] = ema
-        for (i in 1 until ordered.size) {
-            ema = ordered[i].close * alpha + ema * (1.0 - alpha)
-            emaValues[i] = ema
+        var ema = candles.first().close
+        for (i in 1..referenceIndex) {
+            ema = candles[i].close * alpha + ema * (1.0 - alpha)
         }
 
-        val isSellStream = timeframeSeconds == 300
-        val alreadySignalled = if (isSellStream) lastSellSignalEpoch == trigger.epoch
-                               else lastBuySignalEpoch == trigger.epoch
-        if (alreadySignalled) return null
+        if (timeframeSeconds == 300) {
+            if (lastSellSignalEpoch == trigger.epoch) return null
 
-        // The most recent candle that did not touch EMA is the signal candle.
-        val firstCandidate = (triggerIndex - 1).coerceAtLeast(0)
-        val lastCandidate = (triggerIndex - maxSignalLookback).coerceAtLeast(0)
-        for (referenceIndex in firstCandidate downTo lastCandidate) {
-            val reference = ordered[referenceIndex]
-            if (trigger.epoch <= reference.epoch) continue
-            val referenceEma = emaValues[referenceIndex]
-            val signalAbove = reference.low > referenceEma
-            val signalBelow = reference.high < referenceEma
+            // SELL reference candle closes above EMA5.
+            val referenceAboveEma = reference.close > ema
+            // Following candle must break AND close below reference low.
+            val bearishBreakAndClose =
+                trigger.low < reference.low && trigger.close < reference.low
 
-            if (isSellStream && !signalAbove) continue
-            if (!isSellStream && !signalBelow) continue
+            if (referenceAboveEma && bearishBreakAndClose) {
+                lastSellSignalEpoch = trigger.epoch
+                return Signal(Side.SELL, reference, trigger, ema)
+            }
+        } else {
+            if (lastBuySignalEpoch == trigger.epoch) return null
 
-            // // EMA separation is a property of the reference candle. Requiring the
-            // trigger candle to touch EMA was an unintended extra filter and
-            // suppressed valid break-and-close setups.
+            // BUY reference candle closes below EMA5.
+            val referenceBelowEma = reference.close < ema
+            // Following candle must break AND close above reference high.
+            val bullishBreakAndClose =
+                trigger.high > reference.high && trigger.close > reference.high
 
-            val range = trigger.high - trigger.low
-            if (range <= 0.0) return null
-            val body = abs(trigger.close - trigger.open)
-            val bodyRatio = body / range
-
-            if (isSellStream) {
-                val breaksSignalLow = trigger.low < reference.low
-                if (!breaksSignalLow) return null
-                val fullClose = trigger.close < reference.low
-                val bearishEngulfing = trigger.close < trigger.open &&
-                    reference.close > reference.open &&
-                    trigger.open >= reference.close &&
-                    trigger.close <= reference.open
-                val bearishDominance = trigger.close < trigger.open &&
-                    bodyRatio >= dominanceBodyRatio &&
-                    trigger.close <= reference.close
-                if (fullClose || bearishEngulfing || bearishDominance) {
-                    lastSellSignalEpoch = trigger.epoch
-                    return Signal(Side.SELL, reference, trigger, referenceEma)
-                }
-                return null
-            } else {
-                val breaksSignalHigh = trigger.high > reference.high
-                if (!breaksSignalHigh) return null
-                val fullClose = trigger.close > reference.high
-                val bullishEngulfing = trigger.close > trigger.open &&
-                    reference.close < reference.open &&
-                    trigger.open <= reference.close &&
-                    trigger.close >= reference.open
-                val bullishDominance = trigger.close > trigger.open &&
-                    bodyRatio >= dominanceBodyRatio &&
-                    trigger.close >= reference.close
-                if (fullClose || bullishEngulfing || bullishDominance) {
-                    lastBuySignalEpoch = trigger.epoch
-                    return Signal(Side.BUY, reference, trigger, referenceEma)
-                }
-                return null
+            if (referenceBelowEma && bullishBreakAndClose) {
+                lastBuySignalEpoch = trigger.epoch
+                return Signal(Side.BUY, reference, trigger, ema)
             }
         }
         return null
