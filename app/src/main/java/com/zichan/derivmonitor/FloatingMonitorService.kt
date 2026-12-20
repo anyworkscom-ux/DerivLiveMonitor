@@ -63,6 +63,8 @@ class FloatingMonitorService : Service() {
     private var retryAttempt = 0
     private var retryRunnable: Runnable? = null
     private var selected = emptyList<MarketSymbol>()
+    // Strategy alerts are restricted to the user's explicit floating-monitor watchlist.
+    private val strategyMonitors = linkedMapOf<String, StrategyMonitor>()
     private var resolved = linkedMapOf<String, String>() // API symbol -> saved watchlist key
     private val priceViews = mutableMapOf<String, TextView>()
     private val lastPrices = mutableMapOf<String, Double>()
@@ -86,6 +88,7 @@ class FloatingMonitorService : Service() {
         }
         showOverlay()
         val watchlist = PrefsManager.getSelectedSymbols(this)
+        syncStrategyMonitors(watchlist)
         val alertMarkets = PrefsManager.getAlerts(this).map { MarketSymbol(it.symbol, it.displayName, "Price Alert") }
         val latest = (watchlist + alertMarkets).distinctBy { it.code }
         val oldCodes = selected.map { it.code }
@@ -105,6 +108,18 @@ class FloatingMonitorService : Service() {
         return START_STICKY
     }
 
+    private fun syncStrategyMonitors(watchlist: List<MarketSymbol>) {
+        val wanted = watchlist.distinctBy { it.code }.associateBy { it.code }
+        val obsolete = strategyMonitors.keys.filter { it !in wanted.keys }
+        obsolete.forEach { code -> strategyMonitors.remove(code)?.stop() }
+        wanted.forEach { (code, market) ->
+            if (!strategyMonitors.containsKey(code)) {
+                val monitor = StrategyMonitor(this, market.code, market.displayName)
+                strategyMonitors[code] = monitor
+                monitor.start()
+            }
+        }
+    }
     private val pingWatchdog = object : Runnable {
         override fun run() {
             if (socketOpen) socket?.send(JSONObject().put("ping", 1).toString())
@@ -288,6 +303,8 @@ class FloatingMonitorService : Service() {
     }
 
     private fun restartSocket() {
+        strategyMonitors.values.forEach { it.stop() }
+        strategyMonitors.clear()
         generation += 1
         retryRunnable?.let { handler.removeCallbacks(it) }
         retryRunnable = null
