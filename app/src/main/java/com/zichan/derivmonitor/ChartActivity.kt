@@ -43,6 +43,7 @@ class ChartActivity : AppCompatActivity() {
     private lateinit var timeframeRow: LinearLayout
     private lateinit var chartTypeRow: LinearLayout
     private var isLight = false
+    private var strategyMonitor: StrategyMonitor? = null
     private val frames = listOf("1m", "2m", "3m", "5m", "10m", "15m", "30m", "1h", "2h", "4h", "8h", "1D", "1W", "1M")
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -53,6 +54,7 @@ class ChartActivity : AppCompatActivity() {
         isLight = PrefsManager.getTheme(this) == "light"
         if (symbol.isBlank()) { finish(); return }
         buildScreen(); connect()
+        strategyMonitor = StrategyMonitor(this, symbol, displayName).also { it.start() }
     }
 
     private fun buildScreen() {
@@ -91,7 +93,22 @@ class ChartActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(-1, dp(370))
             onAlertPlaced = { value -> confirmAlert(value) }
         }
-        chart.setData(emptyList(), isLight); root.addView(chart); root.addView(space(12))
+        chart.setData(emptyList(), isLight)
+        chart.emaPeriod = PrefsManager.getEmaPeriod(this)
+        chart.emaShift = PrefsManager.getEmaShift(this)
+        chart.emaEnabled = PrefsManager.isEmaEnabled(this)
+        root.addView(chart); root.addView(space(12))
+        root.addView(section("INDICATOR"))
+        val emaRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        emaRow.addView(action(emaButtonText(), "#FFFFFF", "#14532D") {
+            val enabled = !chart.emaEnabled
+            chart.emaEnabled = enabled
+            PrefsManager.setEmaEnabled(this, enabled)
+            renderEmaButton(emaRow)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        emaRow.addView(spaceWidth(8))
+        emaRow.addView(action("EMA SETTINGS", "#A7F3D0", "#123D35") { showEmaSettings() })
+        root.addView(emaRow); root.addView(space(12))
         root.addView(section("DRAWING TOOLS"))
         val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         tools.addView(action("TRENDLINE", "#D8C6FF", "#2B2150") { chart.drawingTool = DrawingTool.TRENDLINE; toast("Draw a trendline on the chart") })
@@ -104,6 +121,58 @@ class ChartActivity : AppCompatActivity() {
         scroll.addView(root); setContentView(scroll)
         renderTimeframes(); renderChartType()
         chart.alertPrice = PrefsManager.getAlerts(this).firstOrNull { it.symbol == symbol }?.targetPrice
+    }
+
+    private fun emaButtonText() = "EMA " + PrefsManager.getEmaPeriod(this) + if (PrefsManager.isEmaEnabled(this)) "  ·  ON" else "  ·  OFF"
+
+    private fun renderEmaButton(row: LinearLayout) {
+        row.removeViewAt(0)
+        row.addView(action(emaButtonText(), "#FFFFFF", if (chart.emaEnabled) "#14532D" else "#334155") {
+            val enabled = !chart.emaEnabled
+            chart.emaEnabled = enabled
+            PrefsManager.setEmaEnabled(this, enabled)
+            renderEmaButton(row)
+        }, 0, LinearLayout.LayoutParams(0, -2, 1f))
+    }
+
+    private fun showEmaSettings() {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val periodInput = EditText(this).apply {
+            hint = "Default Period (1–200)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(PrefsManager.getEmaPeriod(this@ChartActivity).toString())
+        }
+        val shiftInput = EditText(this).apply {
+            hint = "Shift (-100 to 100)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
+            setText(PrefsManager.getEmaShift(this@ChartActivity).toString())
+        }
+        container.addView(label("Period", 11f, secondary(), true))
+        container.addView(periodInput)
+        container.addView(label("Shift", 11f, secondary(), true))
+        container.addView(shiftInput)
+        container.addView(label("Source: Close  ·  Type: Exponential  ·  Color: Green  ·  Style: Dotted Line", 10f, secondary(), false))
+        AlertDialog.Builder(this)
+            .setTitle("EMA Settings")
+            .setView(container)
+            .setPositiveButton("SAVE") { _, _ ->
+                val period = periodInput.text.toString().toIntOrNull()
+                val shift = shiftInput.text.toString().toIntOrNull()
+                if (period == null || period !in 1..200 || shift == null || shift !in -100..100) {
+                    toast("Enter a valid period (1–200) and shift (-100 to 100)")
+                } else {
+                    PrefsManager.setEmaPeriod(this, period)
+                    PrefsManager.setEmaShift(this, shift)
+                    chart.emaPeriod = period
+                    chart.emaShift = shift
+                    toast("EMA settings saved")
+                }
+            }
+            .setNegativeButton("CANCEL", null)
+            .show()
     }
 
     private fun renderTimeframes() {
@@ -288,5 +357,5 @@ class ChartActivity : AppCompatActivity() {
     private fun secondary()=if(isLight)"#65748B" else "#91A0B6"
     private fun accent()=if(isLight)"#087BB8" else "#67D5FF"
     private fun border()=if(isLight)"#D9E2EE" else "#27364C"
-    override fun onDestroy() { socket?.cancel(); client.dispatcher.executorService.shutdown(); super.onDestroy() }
+    override fun onDestroy() { strategyMonitor?.stop(); strategyMonitor = null; socket?.cancel(); client.dispatcher.executorService.shutdown(); super.onDestroy() }
 }
