@@ -12,6 +12,9 @@ object PrefsManager {
     private const val KEY_THEME = "theme_mode"
     private const val KEY_ACTIVATED = "lifetime_activated"
     private const val KEY_ALERTS = "price_alerts"
+    private const val KEY_EMA_PERIOD = "ema_period"
+    private const val KEY_EMA_SHIFT = "ema_shift"
+    private const val KEY_EMA_ENABLED = "ema_enabled"
 
     fun getSelectedSymbols(context: Context): MutableList<MarketSymbol> {
         val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -43,6 +46,13 @@ object PrefsManager {
         }
         prefs(context).edit().putString(KEY_SELECTED, arr.toString()).apply()
     }
+
+    fun getEmaPeriod(context: Context) = prefs(context).getInt(KEY_EMA_PERIOD, 5).coerceIn(1, 200)
+    fun setEmaPeriod(context: Context, value: Int) = prefs(context).edit().putInt(KEY_EMA_PERIOD, value.coerceIn(1, 200)).apply()
+    fun getEmaShift(context: Context) = prefs(context).getInt(KEY_EMA_SHIFT, 0).coerceIn(-100, 100)
+    fun setEmaShift(context: Context, value: Int) = prefs(context).edit().putInt(KEY_EMA_SHIFT, value.coerceIn(-100, 100)).apply()
+    fun isEmaEnabled(context: Context) = prefs(context).getBoolean(KEY_EMA_ENABLED, true)
+    fun setEmaEnabled(context: Context, value: Boolean) = prefs(context).edit().putBoolean(KEY_EMA_ENABLED, value).apply()
 
     fun getOpacity(context: Context) = prefs(context).getInt(KEY_OPACITY, 84)
     fun setOpacity(context: Context, value: Int) = prefs(context).edit().putInt(KEY_OPACITY, value.coerceIn(25, 100)).apply()
