@@ -50,7 +50,6 @@ class StrategySignalEngine(private val emaPeriod: Int = 5) {
 
         // SELL is evaluated only on the 5-minute candle stream.
         if (timeframeSeconds == 300 &&
-            reference.close > reference.open &&
             reference.low > referenceEma &&
             trigger.close < trigger.open &&
             trigger.close < reference.low &&
@@ -62,7 +61,6 @@ class StrategySignalEngine(private val emaPeriod: Int = 5) {
 
         // BUY is evaluated only on the 15-minute candle stream.
         if (timeframeSeconds == 900 &&
-            reference.close < reference.open &&
             reference.high < referenceEma &&
             trigger.close > trigger.open &&
             trigger.close > reference.high &&
