@@ -71,10 +71,9 @@ class StrategySignalEngine(
             if (isSellStream && !signalAbove) continue
             if (!isSellStream && !signalBelow) continue
 
-            // The trigger must return to/touch EMA and pierce the signal extreme.
-            val touchesEma = trigger.low <= emaValues[triggerIndex] &&
-                trigger.high >= emaValues[triggerIndex]
-            if (!touchesEma) return null
+            // // EMA separation is a property of the reference candle. Requiring the
+            // trigger candle to touch EMA was an unintended extra filter and
+            // suppressed valid break-and-close setups.
 
             val range = trigger.high - trigger.low
             if (range <= 0.0) return null
