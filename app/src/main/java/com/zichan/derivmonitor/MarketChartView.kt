@@ -139,26 +139,20 @@ class MarketChartView(context: Context) : View(context) {
         if (bars.size < emaPeriod) return
         val alpha = 2.0 / (emaPeriod + 1.0)
         var value = bars.first().close
+        val allValues = DoubleArray(bars.size)
+        bars.forEachIndexed { index, candle -> value = if (index == 0) candle.close else candle.close * alpha + value * (1.0 - alpha); allValues[index] = value }
+        val visibleStart = (bars.size - scrollOffset - visibleCount).coerceAtLeast(0)
+        val visibleEnd = (bars.size - scrollOffset).coerceAtMost(bars.size)
+        val visibleSize = (visibleEnd - visibleStart).coerceAtLeast(1)
+        val step = plot.width() / visibleSize
         val path = Path()
-        val step = plot.width() / bars.size.coerceAtLeast(1)
-        var started = false
-        bars.forEachIndexed { index, candle ->
-            value = if (index == 0) candle.close else candle.close * alpha + value * (1.0 - alpha)
-            val shiftedIndex = index + emaShift
-            if (shiftedIndex in bars.indices) {
-                val x = plot.left + step * (shiftedIndex + 0.5f)
-                val y = yFor(value)
-                if (!started) { path.moveTo(x, y); started = true } else path.lineTo(x, y)
-            }
+        for (index in visibleStart until visibleEnd) {
+            val x = plot.left + step * (index - visibleStart + 0.5f)
+            val y = yFor(allValues[index])
+            if (index == visibleStart) path.moveTo(x, y) else path.lineTo(x, y)
         }
-        if (started) {
-            canvas.save()
-            canvas.clipRect(plot)
-            canvas.drawPath(path, emaPaint)
-            canvas.restore()
-        }
+        canvas.save(); canvas.clipRect(plot); canvas.drawPath(path, emaPaint); canvas.restore()
     }
-
     private fun drawMarks(canvas: Canvas) {
         val all = marks.toMutableList(); activeMark?.let { all.add(it) }
         canvas.save()
