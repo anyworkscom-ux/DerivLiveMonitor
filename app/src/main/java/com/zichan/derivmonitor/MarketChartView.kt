@@ -15,7 +15,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 data class CandleBar(val epoch: Long, val open: Double, val high: Double, val low: Double, val close: Double)
-enum class DrawingTool { NONE, TRENDLINE, RAY, RECTANGLE }
+enum class DrawingTool { NONE, TRENDLINE, RAY, RECTANGLE, HORIZONTAL }
 private data class ChartMark(val tool: DrawingTool, val x1: Float, val y1: Float, val x2: Float, val y2: Float)
 
 class MarketChartView(context: Context) : View(context) {
@@ -187,6 +187,7 @@ class MarketChartView(context: Context) : View(context) {
                     min(mark.x1, mark.x2), min(mark.y1, mark.y2),
                     max(mark.x1, mark.x2), max(mark.y1, mark.y2), toolPaint
                 )
+                DrawingTool.HORIZONTAL -> canvas.drawLine(plot.left, mark.y1, plot.right, mark.y1, toolPaint)
                 else -> Unit
             }
         }
