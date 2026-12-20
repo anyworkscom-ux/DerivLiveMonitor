@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.DashPathEffect
 import android.view.MotionEvent
 import android.view.View
 import kotlin.math.max
@@ -21,6 +22,18 @@ class MarketChartView(context: Context) : View(context) {
     private val down = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(244, 91, 111); strokeWidth = dp(1.4f) }
     private val axis = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(145, 160, 182); textSize = dp(10f) }
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(61, 177, 255); strokeWidth = dp(2f); style = Paint.Style.STROKE }
+    private val emaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(34, 197, 94)
+        strokeWidth = dp(1.8f)
+        style = Paint.Style.STROKE
+        pathEffect = DashPathEffect(floatArrayOf(dp(2.5f), dp(3.5f)), 0f)
+    }
+    var emaEnabled = true
+        set(value) { field = value; invalidate() }
+    var emaPeriod = 5
+        set(value) { field = value.coerceIn(1, 200); invalidate() }
+    var emaShift = 0
+        set(value) { field = value.coerceIn(-100, 100); invalidate() }
     private val alertPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(245, 177, 65); strokeWidth = dp(1.5f); pathEffect = android.graphics.DashPathEffect(floatArrayOf(dp(6f), dp(4f)), 0f) }
     private val toolPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(183, 149, 255); strokeWidth = dp(1.7f); style = Paint.Style.STROKE }
     private var bars: List<CandleBar> = emptyList()
@@ -71,6 +84,7 @@ class MarketChartView(context: Context) : View(context) {
             canvas.drawLine(x, plot.top, x, plot.bottom, grid)
         }
         if (lineMode) drawLineChart(canvas) else drawCandles(canvas)
+        if (emaEnabled) drawEma(canvas)
         drawMarks(canvas)
         alertPrice?.let { price ->
             val y = yFor(price); canvas.drawLine(plot.left, y, plot.right, y, alertPaint)
@@ -103,6 +117,30 @@ class MarketChartView(context: Context) : View(context) {
             if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
         canvas.drawPath(path, linePaint)
+    }
+
+    private fun drawEma(canvas: Canvas) {
+        if (bars.size < emaPeriod) return
+        val alpha = 2.0 / (emaPeriod + 1.0)
+        var value = bars.first().close
+        val path = Path()
+        val step = plot.width() / bars.size.coerceAtLeast(1)
+        var started = false
+        bars.forEachIndexed { index, candle ->
+            value = if (index == 0) candle.close else candle.close * alpha + value * (1.0 - alpha)
+            val shiftedIndex = index + emaShift
+            if (shiftedIndex in bars.indices) {
+                val x = plot.left + step * (shiftedIndex + 0.5f)
+                val y = yFor(value)
+                if (!started) { path.moveTo(x, y); started = true } else path.lineTo(x, y)
+            }
+        }
+        if (started) {
+            canvas.save()
+            canvas.clipRect(plot)
+            canvas.drawPath(path, emaPaint)
+            canvas.restore()
+        }
     }
 
     private fun drawMarks(canvas: Canvas) {
