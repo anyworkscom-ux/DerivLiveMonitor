@@ -1,16 +1,21 @@
 package com.zichan.derivmonitor
 
 /**
- * Strict EMA-5 candle-break strategy.
+ * Implements the supplied "5 EMA Strategy" rules exactly.
  *
- * SELL: M5 only. The immediately preceding CLOSED reference candle must CLOSE
- * above EMA5. The next CLOSED candle must break its LOW and CLOSE below that
- * LOW. Only then return SELL.
+ * SELL (M5):
+ * 1) Signal candle must be completely above EMA5 (LOW > EMA5), so it does
+ *    not touch the EMA. Candle colour is irrelevant.
+ * 2) The immediately following, fully CLOSED entry candle must break the
+ *    signal candle LOW and also touch/cross EMA5.
  *
- * BUY: M15 only. Exact inverse: reference candle CLOSES below EMA5, and the
- * next CLOSED candle breaks its HIGH and CLOSES above that HIGH.
+ * BUY (M15): exact inverse:
+ * 1) Signal candle completely below EMA5 (HIGH < EMA5), colour irrelevant.
+ * 2) The immediately following, fully CLOSED entry candle breaks the
+ *    signal candle HIGH and also touches/crosses EMA5.
  *
- * Input candles must be chronological and the final item must be closed.
+ * Caller must supply candles in chronological order and evaluate only once
+ * the next candle has opened, making the last candle in the list closed.
  */
 class StrategySignalEngine(
     private val emaPeriod: Int = 5
@@ -21,7 +26,8 @@ class StrategySignalEngine(
         val side: Side,
         val reference: CandleBar,
         val trigger: CandleBar,
-        val emaAtReference: Double
+        val emaAtReference: Double,
+        val emaAtTrigger: Double
     )
 
     private var lastSellSignalEpoch: Long? = null
@@ -38,44 +44,46 @@ class StrategySignalEngine(
 
         val triggerIndex = candles.lastIndex
         val referenceIndex = triggerIndex - 1
-        if (referenceIndex < emaPeriod) return null
+        if (referenceIndex < 1) return null
 
-        val trigger = candles[triggerIndex]
         val reference = candles[referenceIndex]
+        val trigger = candles[triggerIndex]
         if (trigger.epoch <= reference.epoch) return null
 
-        // Calculate EMA5 chronologically through the reference candle.
+        // EMA values are calculated from candle CLOSE prices in chronological order.
         val alpha = 2.0 / (emaPeriod + 1.0)
         var ema = candles.first().close
-        for (i in 1..referenceIndex) {
+        var emaAtReference = ema
+        var emaAtTrigger = ema
+        for (i in 1..triggerIndex) {
             ema = candles[i].close * alpha + ema * (1.0 - alpha)
+            if (i == referenceIndex) emaAtReference = ema
+            if (i == triggerIndex) emaAtTrigger = ema
         }
 
         if (timeframeSeconds == 300) {
+            // SELL: signal candle fully above EMA5, irrespective of candle colour.
             if (lastSellSignalEpoch == trigger.epoch) return null
+            val signalDoesNotTouchEma = reference.low > emaAtReference
+            // Entry candle must break the signal LOW and touch/cross EMA5.
+            val breaksSignalLow = trigger.low < reference.low
+            val touchesEma = trigger.low <= emaAtTrigger && trigger.high >= emaAtTrigger
 
-            // SELL reference candle closes above EMA5.
-            val referenceAboveEma = reference.close > ema
-            // Following candle must break AND close below reference low.
-            val bearishBreakAndClose =
-                trigger.low < reference.low && trigger.close < reference.low
-
-            if (referenceAboveEma && bearishBreakAndClose) {
+            if (signalDoesNotTouchEma && breaksSignalLow && touchesEma) {
                 lastSellSignalEpoch = trigger.epoch
-                return Signal(Side.SELL, reference, trigger, ema)
+                return Signal(Side.SELL, reference, trigger, emaAtReference, emaAtTrigger)
             }
         } else {
+            // BUY: exact inverse; signal candle fully below EMA5.
             if (lastBuySignalEpoch == trigger.epoch) return null
+            val signalDoesNotTouchEma = reference.high < emaAtReference
+            // Entry candle must break the signal HIGH and touch/cross EMA5.
+            val breaksSignalHigh = trigger.high > reference.high
+            val touchesEma = trigger.low <= emaAtTrigger && trigger.high >= emaAtTrigger
 
-            // BUY reference candle closes below EMA5.
-            val referenceBelowEma = reference.close < ema
-            // Following candle must break AND close above reference high.
-            val bullishBreakAndClose =
-                trigger.high > reference.high && trigger.close > reference.high
-
-            if (referenceBelowEma && bullishBreakAndClose) {
+            if (signalDoesNotTouchEma && breaksSignalHigh && touchesEma) {
                 lastBuySignalEpoch = trigger.epoch
-                return Signal(Side.BUY, reference, trigger, ema)
+                return Signal(Side.BUY, reference, trigger, emaAtReference, emaAtTrigger)
             }
         }
         return null
